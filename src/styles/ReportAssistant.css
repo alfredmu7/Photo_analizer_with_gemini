@@ -1,0 +1,53 @@
+@keyframes liquidButton {
+  0% {
+    border-radius: 25px 35px 30px 25px;
+    transform: translateY(0px) scale(1);
+  }
+  33% {
+    border-radius: 35px 25px 35px 30px;
+    transform: translateY(-2px) scale(1.02);
+    box-shadow: 0 6px 20px rgba(59, 130, 246, 0.6);
+  }
+  66% {
+    border-radius: 30px 40px 25px 35px;
+    transform: translateY(1px) scale(0.99);
+  }
+  100% {
+    border-radius: 25px 35px 30px 25px;
+    transform: translateY(0px) scale(1);
+  }
+}
+
+/* Efecto de burbuja líquida al pasar el mouse */
+.liquid-bubble-btn:hover:not(:disabled) {
+  transform: scale(1.08) translateY(-3px);
+  border-radius: 40% 60% 70% 30% / 40% 50% 60% 50% !important;
+  box-shadow: 0 10px 25px rgba(59, 130, 246, 0.6), inset 0 3px 6px rgba(255, 255, 255, 0.6) !important;
+  animation: liquidWobble 1.2s ease-in-out infinite alternate !important;
+}
+
+/* Animación de flotación suave inicial */
+@keyframes liquidFloat {
+  0% {
+    border-radius: 30px 25px 35px 25px;
+    transform: translateY(0px);
+  }
+  50% {
+    border-radius: 25px 35px 25px 35px;
+    transform: translateY(-2px);
+  }
+  100% {
+    border-radius: 30px 25px 35px 25px;
+    transform: translateY(0px);
+  }
+}
+
+/* Animación de deformación tipo burbuja al hacer hover */
+@keyframes liquidWobble {
+  0% {
+    border-radius: 40% 60% 70% 30% / 40% 50% 60% 50%;
+  }
+  100% {
+    border-radius: 60% 40% 30% 70% / 50% 40% 50% 60%;
+  }
+}

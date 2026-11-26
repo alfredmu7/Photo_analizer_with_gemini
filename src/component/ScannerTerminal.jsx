@@ -467,25 +467,31 @@ const ScannerTerminal = () => {
 
   const downloadExcel = () => {
     const uniqueResultsMap = new Map();
+
     results.forEach(res => {
-      const key = res.idDexie || res.idDetectado || res.fileName;
-      if (!uniqueResultsMap.has(key)) uniqueResultsMap.set(key, res);
+      // Obtenemos el ID limpio normalizado
+      const idLimpio = (res.idDetectado || res.id || 'N/A').toString().trim().toUpperCase();
+
+      // Si el ID aún no está en el mapa, lo agregamos. 
+      // Si ya existe (ej. la segunda foto de la pareja 'después'), la ignoramos para evitar duplicados en Excel.
+      if (idLimpio !== 'N/A' && !uniqueResultsMap.has(idLimpio)) {
+        uniqueResultsMap.set(idLimpio, {
+          'ID Detectado': idLimpio,
+          'Dispositivo': res.masterInfo?.DISPOSITIVO || 'N/A',
+          'Ubicación': res.masterInfo?.UBICACION || 'N/A',
+          'Sistema Asignado': res.sistemaAsignado || 'Ninguno',
+          'Archivo Original': res.fileName || 'N/A',
+          'Fecha Procesado': res.fechaGuardado ? new Date(res.fechaGuardado).toLocaleString() : new Date().toLocaleString()
+        });
+      }
     });
 
-    const uniqueResultsArray = Array.from(uniqueResultsMap.values());
-    const rows = uniqueResultsArray.map(res => ({
-      'ID Detectado': res.idDetectado || res.id || 'N/A',
-      'Dispositivo': res.masterInfo?.DISPOSITIVO || 'N/A',
-      'Ubicación': res.masterInfo?.UBICACION || 'N/A',
-      'Sistema Asignado': res.sistemaAsignado || 'Ninguno',
-      'Archivo Original': res.fileName || 'N/A',
-      'Fecha Procesado': res.fechaGuardado ? new Date(res.fechaGuardado).toLocaleString() : new Date().toLocaleString()
-    }));
+    const rows = Array.from(uniqueResultsMap.values());
 
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Resultados");
-    XLSX.writeFile(wb, "Reporte_FADS.xlsx");
+    XLSX.writeFile(wb, "Reporte_FADS_Unico.xlsx");
   };
 
   const downloadZip = async () => {

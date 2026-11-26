@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import PizZip from 'pizzip';
 import Docxtemplater from 'docxtemplater';
 import ImageModule from 'docxtemplater-image-module-free'; 
 import { saveAs } from 'file-saver';
 import ReportItemList from './ReportItemList';
+import ReportAssistant from './ReportAssistant';
 import logoJCI from '../assets/logoJCIcompleto.png';
 import '../styles/ReportFiller.css'; 
 
@@ -15,16 +16,23 @@ const ReportFiller = ({ results, type, templatePath, className, system = 'GENERA
     const [previewData, setPreviewData] = useState([]);
     const [isProcessing, setIsProcessing] = useState(false);
     
+    // 🛑 ESTADO Y REFERENCIA PARA DETENER EL PROCESO MASIVO DE LA IA
+    const [stopRequested, setStopRequested] = useState(false);
+    const stopRequestedRef = useRef(false);
+
+    // 🌟 ESTADO PARA EL RESALTADO EN VIVO DE LA FILA QUE MANIPULA LA IA
+    const [highlightedRowId, setHighlightedRowId] = useState(null);
+
     // ESTADOS: FILTRADO E HISTORIAL PARA UNDO
     const [searchTerm, setSearchTerm] = useState("");
     const [history, setHistory] = useState([]); 
 
-    // --- EFECTO: ESCUCHAR INCORPORACIÓN DE NUEVAS FOTOS POR LOTE (EN MEMORIA PURA) ---
+    // --- EFECTO: SINCRONIZACIÓN DE FOTOS ENTRANTES (CON FILTRO ESTRICTO DE DUPLICADOS) ---
     useEffect(() => {
         if (results && results.length > 0) {
             const sincronizarFotosEntrantes = () => {
                 const today = new Date().toISOString().split('T')[0];
-                let currentItems = [...previewData];
+                let currentItems = JSON.parse(JSON.stringify(previewData)); // Copia profunda segura
                 let huboCambios = false;
 
                 for (const res of results) {
@@ -34,21 +42,33 @@ const ReportFiller = ({ results, type, templatePath, className, system = 'GENERA
                     const archivoAGuardar = res.originalFile || res.thumb;
                     const blobUrlGenerado = fileToBlobUrl(archivoAGuardar);
 
-                    const filaExistenteIdx = currentItems.findIndex(item => normalizeIdForMatching(item.idOriginal) === currentNormalized);
+                    if (!blobUrlGenerado) continue;
+
+                    // Buscar si ya existe una fila para este ID normalizado
+                    const filaExistenteIdx = currentItems.findIndex(
+                        item => normalizeIdForMatching(item.idOriginal || item.idSeleccionado) === currentNormalized
+                    );
 
                     if (filaExistenteIdx !== -1) {
-                        const yaTieneLaFoto = currentItems[filaExistenteIdx].fotos.some(f => f.blobData === blobUrlGenerado);
+                        const itemDestino = currentItems[filaExistenteIdx];
+                        
+                        // 🛑 VALIDACIÓN ESTRICTA: Verificar si esta foto exacta ya existe en la fila (por blobData o nombre de archivo)
+                        const yaTieneLaFoto = itemDestino.fotos.some(
+                            f => f.blobData === blobUrlGenerado || (res.fileName && f.fileName === res.fileName)
+                        );
                         
                         if (!yaTieneLaFoto) {
-                            const cantidadFotos = currentItems[filaExistenteIdx].fotos.length;
-                            currentItems[filaExistenteIdx].fotos.push({
+                            const cantidadFotos = itemDestino.fotos.length;
+                            itemDestino.fotos.push({
                                 blobData: blobUrlGenerado,
+                                fileName: res.fileName,
                                 rol: cantidadFotos === 1 ? 'despues' : 'ninguno',
                                 idDetectadoOCR: res.id
                             });
                             huboCambios = true;
                         }
                     } else {
+                        // Si no existe la fila, la creamos nueva con su primera foto como 'antes'
                         currentItems.push({
                             idOriginal: res.id,
                             idSeleccionado: res.id,
@@ -58,6 +78,7 @@ const ReportFiller = ({ results, type, templatePath, className, system = 'GENERA
                             fecha: today,
                             fotos: [{
                                 blobData: blobUrlGenerado,
+                                fileName: res.fileName,
                                 rol: 'antes',
                                 idDetectadoOCR: res.id
                             }]
@@ -86,6 +107,13 @@ const ReportFiller = ({ results, type, templatePath, className, system = 'GENERA
         setPreviewData(previousState);
     };
 
+    // Función para detener el proceso masivo en curso de forma inmediata
+    const handleStopProcess = () => {
+        stopRequestedRef.current = true;
+        setStopRequested(true);
+        setIsProcessing(false);
+    };
+
     const fileToBlobUrl = (fileOrBlobUrl) => {
         if (!fileOrBlobUrl) return null;
         if (fileOrBlobUrl instanceof File || fileOrBlobUrl instanceof Blob) {
@@ -101,13 +129,13 @@ const ReportFiller = ({ results, type, templatePath, className, system = 'GENERA
             img.crossOrigin = 'Anonymous';
             img.onload = () => {
                 const canvas = document.createElement('canvas');
-                const MAX_WIDTH = 900; // Reducido para evitar picos de memoria RAM con lotes masivos
+                const MAX_WIDTH = 900; 
                 const scale = img.width > MAX_WIDTH ? MAX_WIDTH / img.width : 1;
                 canvas.width = img.width * scale;
                 canvas.height = img.height * scale;
                 const ctx = canvas.getContext('2d');
                 ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-                resolve(canvas.toDataURL('image/jpeg', 0.65)); // Compresión eficiente
+                resolve(canvas.toDataURL('image/jpeg', 0.65));
             };
             img.onerror = () => resolve(null);
             img.src = blobUrl;
@@ -177,6 +205,8 @@ const ReportFiller = ({ results, type, templatePath, className, system = 'GENERA
     const openConfig = () => {
         setSearchTerm(""); 
         setHistory([]); 
+        setStopRequested(false);
+        stopRequestedRef.current = false;
         setShowModal(true);
     };
 
@@ -193,12 +223,44 @@ const ReportFiller = ({ results, type, templatePath, className, system = 'GENERA
         }));
     };
 
-    const handleIdSelection = (idOriginal, valorNuevo) => {
+  const handleIdSelection = (idOriginal, valorNuevo) => {
         saveToHistory(previewData);
-        const targetValue = valorNuevo.toUpperCase();
+        if (!valorNuevo) return;
+        const targetValue = valorNuevo.trim().toUpperCase();
 
         setPreviewData(prev => {
-            return prev.map(row => row.idOriginal === idOriginal ? { ...row, idSeleccionado: targetValue, idAntes: targetValue, idDespues: targetValue } : row);
+            // 1. Encontramos el ítem actual que se está modificando
+            const itemActual = prev.find(r => r.idOriginal === idOriginal);
+            if (!itemActual) return prev;
+
+            // 2. Buscamos si ya existe OTRO ítem distinto con ese mismo ID seleccionado (en cualquier página)
+            const indiceExistente = prev.findIndex(
+                r => r.idOriginal !== idOriginal && r.idSeleccionado.toUpperCase() === targetValue
+            );
+
+            if (indiceExistente !== -1) {
+                // FUSIÓN GLOBAL: Encontramos un duplicado en otra página o sección
+                const copiaPrev = [...prev];
+                const itemDestino = copiaPrev[indiceExistente];
+
+                // Combinamos las fotos asegurando que no se dupliquen las referencias visuales
+                itemActual.fotos.forEach(fotoNueva => {
+                    const yaExisteFoto = itemDestino.fotos.some(f => f.blobData === fotoNueva.blobData);
+                    if (!yaExisteFoto) {
+                        itemDestino.fotos.push(fotoNueva);
+                    }
+                });
+
+                // Filtramos y eliminamos el ítem duplicado que fue fusionado
+                return copiaPrev.filter(r => r.idOriginal !== idOriginal);
+            } else {
+                // Si no hay otro igual, actualizamos su ID normalmente en todo el estado global
+                return prev.map(row => 
+                    row.idOriginal === idOriginal 
+                        ? { ...row, idSeleccionado: targetValue, idAntes: targetValue, idDespues: targetValue } 
+                        : row
+                );
+            }
         });
     };
 
@@ -215,7 +277,7 @@ const ReportFiller = ({ results, type, templatePath, className, system = 'GENERA
         }
     };
 
-    // --- GENERACIÓN OPTIMIZADA POR BLOQUES (PROTEGE CONTRA CONGELAMIENTO EN LOTES MASIVOS) ---
+    // --- GENERACIÓN DE INFORME EN LOTES ---
     const generateFinalReport = async () => {
         if (previewData.length === 0) {
             alert("No hay datos para generar el informe.");
@@ -223,6 +285,9 @@ const ReportFiller = ({ results, type, templatePath, className, system = 'GENERA
         }
 
         setIsProcessing(true);
+        stopRequestedRef.current = false;
+        setStopRequested(false);
+
         try {
             const response = await fetch(templatePath);
             const content = await response.arrayBuffer();
@@ -252,13 +317,14 @@ const ReportFiller = ({ results, type, templatePath, className, system = 'GENERA
             doc.loadZip(zip);
 
             const cleanReportData = [];
-            
-            // Procesamiento seguro en lotes de 20 en 20 para liberar el hilo principal del navegador
             const BATCH_SIZE = 20;
+            
             for (let i = 0; i < previewData.length; i += BATCH_SIZE) {
+                if (stopRequestedRef.current) break;
                 const batch = previewData.slice(i, i + BATCH_SIZE);
                 
                 for (const item of batch) {
+                    if (stopRequestedRef.current) break;
                     const fotoAntesObj = item.fotos.find(f => f.rol === 'antes');
                     const fotoDespuesObj = item.fotos.find(f => f.rol === 'despues');
 
@@ -283,24 +349,25 @@ const ReportFiller = ({ results, type, templatePath, className, system = 'GENERA
                         foto_despues: base64Despues || transparentPixelBase64
                     });
                 }
-                // Breve respiro al motor de Javascript entre lote y lote
                 await new Promise(resolve => setTimeout(resolve, 10));
             }
 
-            doc.setData({
-                reporte: cleanReportData,
-                tipo_otrosi: type,
-                fecha_generacion: new Date().toLocaleDateString('es-CO')
-            });
+            if (!stopRequestedRef.current) {
+                doc.setData({
+                    reporte: cleanReportData,
+                    tipo_otrosi: type,
+                    fecha_generacion: new Date().toLocaleDateString('es-CO')
+                });
 
-            doc.render();
-            const out = doc.getZip().generate({ 
-                type: 'blob', 
-                mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                compression: 'DEFLATE' // Optimiza el peso final del archivo Word
-            });
-            saveAs(out, `Informe_${system}_${type}.docx`);
-            setShowModal(false);
+                doc.render();
+                const out = doc.getZip().generate({ 
+                    type: 'blob', 
+                    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    compression: 'DEFLATE' 
+                });
+                saveAs(out, `Informe_${system}_${type}.docx`);
+                setShowModal(false);
+            }
         } catch (error) {
             console.error(error);
             alert("Error al generar el documento.");
@@ -317,7 +384,6 @@ const ReportFiller = ({ results, type, templatePath, className, system = 'GENERA
         );
     });
 
-
     return (
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
             <button className={className} onClick={openConfig} disabled={isProcessing}>
@@ -326,16 +392,70 @@ const ReportFiller = ({ results, type, templatePath, className, system = 'GENERA
             </button>
 
             {showModal && (
-                <div className="report-modal-overlay">
+                <div className="report-modal-overlay" style={{ position: 'relative' }}>
+                    
+                    {/* 🛑 CAPA TRANSLÚCIDA GRISÁCEA QUE PERMITE VER LOS MOVIMIENTOS EN VIVO */}
+                    {isProcessing && (
+                        <div style={{
+                            position: 'absolute',
+                            top: 0,
+                            left: 0,
+                            width: '100%',
+                            height: '100%',
+                            backgroundColor: 'rgba(15, 23, 42, 0.35)', // Fondo grisáceo oscuro translúcido
+                            backdropFilter: 'blur(1px)', // Suave efecto cristal para ver la tabla detrás
+                            zIndex: 9999,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            justifyContent: 'flex-start',
+                            paddingTop: '20px',
+                            borderRadius: '12px',
+                            pointerEvents: 'none' // Permite ver a través pero mantiene los eventos controlados
+                        }}>
+                            <div style={{
+                                pointerEvents: 'auto', // Permite hacer clic en el botón detener
+                                backgroundColor: '#1e293b',
+                                border: '1px solid #334155',
+                                padding: '8px 20px',
+                                borderRadius: '25px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '15px',
+                                boxShadow: '0 8px 20px rgba(0,0,0,0.35)'
+                            }}>
+                                <span style={{ color: '#38bdf8', fontSize: '12px', fontWeight: '600' }}>
+                                    ⚡ Estoy organizando el informe, Dame un momento...
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={handleStopProcess}
+                                    style={{
+                                        backgroundColor: '#ef4444',
+                                        color: 'white',
+                                        border: 'none',
+                                        padding: '6px 16px',
+                                        borderRadius: '20px',
+                                        fontWeight: '700',
+                                        fontSize: '11px',
+                                        cursor: 'pointer',
+                                        boxShadow: '0 2px 8px rgba(239, 68, 68, 0.4)',
+                                    }}
+                                >
+                                    🛑 Detener
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
                     <div className="report-modal-content">
                         
                         {/* CABECERA DEL MODAL */}
                         <div className="report-modal-header" style={{ display: 'flex', flexDirection: 'column', gap: '10px', borderBottom: '1px solid #e2e8f0', paddingBottom: '12px' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-                                <h3 style={{ margin: 0 }}>Asignación: {type}</h3>
+                                <h3 style={{ margin: 0 }}>Elaboración de informe: {type}</h3>
                                 
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                                    {/* BOTÓN DE DESHACER (UNDO) CON ICONO */}
                                     <button
                                         onClick={handleUndo}
                                         disabled={history.length === 0}
@@ -350,18 +470,8 @@ const ReportFiller = ({ results, type, templatePath, className, system = 'GENERA
                                             transition: 'opacity 0.2s ease, transform 0.1s ease',
                                         }}
                                         title={history.length > 0 ? `Deshacer último cambio` : "No hay cambio para deshacer"}
-                                        onMouseDown={(e) => history.length > 0 && (e.currentTarget.style.transform = 'scale(0.95)')}
-                                        onMouseUp={(e) => e.currentTarget.style.transform = 'scale(1)'}
                                     >
-                                        <img 
-                                            src={undo} 
-                                            alt="Deshacer" 
-                                            style={{ 
-                                                width: '22px', 
-                                                height: '22px', 
-                                                objectFit: 'contain',
-                                            }} 
-                                        />
+                                        <img src={undo} alt="Deshacer" style={{ width: '22px', height: '22px', objectFit: 'contain' }} />
                                         {history.length > 0 && (
                                             <span style={{ fontSize: '10px', color: '#b1b1b1', fontWeight: '400', marginLeft: '2px' }}>
                                                 {history.length}
@@ -376,7 +486,7 @@ const ReportFiller = ({ results, type, templatePath, className, system = 'GENERA
                                 <div style={{ width: '100%', position: 'relative' }}>
                                     <input 
                                         type="text"
-                                        placeholder="¿Que ID necesitas encontrar?"
+                                        placeholder="¿Qué ID necesitas encontrar?"
                                         value={searchTerm}
                                         onChange={(e) => setSearchTerm(e.target.value)}
                                         style={{
@@ -418,30 +528,35 @@ const ReportFiller = ({ results, type, templatePath, className, system = 'GENERA
                                                 cursor: 'pointer',
                                                 padding: '2px 6px',
                                                 borderRadius: '4px',
-                                                transition: 'all 0.2s ease',
                                                 opacity: 0.75
                                             }}
-                                            onMouseEnter={(e) => {
-                                                e.currentTarget.style.opacity = '1';
-                                                e.currentTarget.style.background = '#ffe4e6';
-                                            }}
-                                            onMouseLeave={(e) => {
-                                                e.currentTarget.style.opacity = '0.75';
-                                                e.currentTarget.style.background = 'transparent';
-                                            }}
-                                            title="Vaciar listado completo para un mes nuevo"
+                                            title="Vaciar listado completo"
                                         >
-                                            🗑️ Limpiar listado
+                                            🗑️️ Limpiar listado
                                         </button>
                                     )}
                                 </div>
                             </div>
                         </div>
 
-                        {/* COMPONENTE HIJO CON LA LISTA PAGINADA */}
+                        {/* ⚡ ASISTENTE VIRTUAL CONECTADO CON REF Y ESTADO */}
+                        <ReportAssistant 
+                            previewData={previewData} 
+                            setPreviewData={setPreviewData} 
+                            onHighlightRow={(id) => setHighlightedRowId(id)}
+                            onComplete={(updatedData) => {
+                                console.log("El asistente estructuró y corrigió los ítems:", updatedData);
+                                setHighlightedRowId(null);
+                            }}
+                            onProcessingChange={(status) => setIsProcessing(status)}
+                            stopRequestedRef={stopRequestedRef}
+                        />
+
+                        {/* COMPONENTE HIJO CON LA LISTA (Recibe el ID resaltado) */}
                         <ReportItemList 
                             filteredData={filteredData}
                             previewData={previewData}
+                            highlightedRowId={highlightedRowId}
                             handleRemoveItem={handleRemoveItem}
                             handleIdSelection={handleIdSelection}
                             handleDateChange={handleDateChange}
@@ -451,12 +566,25 @@ const ReportFiller = ({ results, type, templatePath, className, system = 'GENERA
                         />
 
                         {/* ACCIONES DEL MODAL */}
-                        <div className="report-modal-actions">
-                            <button onClick={() => setShowModal(false)} className="report-btn-cancel">Cerrar</button>
-                            <button onClick={generateFinalReport} className="report-btn-confirm" disabled={isProcessing || previewData.length === 0}>
-                                {isProcessing ? "Procesando..." : "Generar informe"}
-                            </button>
-                        </div>
+<div className="report-modal-actions">
+    <button 
+        type="button" 
+        onClick={() => setShowModal(false)} 
+        className="report-btn-cancel" 
+        disabled={isProcessing}
+    >
+        Cerrar
+    </button>
+    
+    <button 
+        type="button" // 👈 ¡Añade esto aquí para evitar que actúe como submit o active eventos involuntarios!
+        onClick={generateFinalReport} 
+        className="report-btn-confirm" 
+        disabled={isProcessing || previewData.length === 0}
+    >
+        {isProcessing ? "Procesando..." : "Generar informe"}
+    </button>
+</div>
 
                     </div>
                 </div>
