@@ -1,6 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
-
-const ai = new GoogleGenAI({ apiKey: process.env.VITE_GEMINI_API_KEY });
+import { generateGeminiText } from "../gemini-client.js";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -46,23 +44,22 @@ export const handler = async (event) => {
   }
 
   try {
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: [
-        {
-          inlineData: {
-            mimeType: "image/jpeg",
-            data: data.base64Image
-          }
-        },
-        "Extrae únicamente el código de identificación o ID de dispositivo industrial visible en la etiqueta blanca con letras negras (ejemplo: P11L2). No agregues texto adicional, saludos ni explicaciones, solo devuelve el ID en texto limpio."
-      ]
-    });
+    const text = await generateGeminiText([
+      {
+        inlineData: {
+          mimeType: "image/jpeg",
+          data: data.base64Image
+        }
+      },
+      {
+        text: "Extrae únicamente el código de identificación o ID de dispositivo industrial visible en la etiqueta blanca con letras negras (ejemplo: P11L2). No agregues texto adicional, saludos ni explicaciones, solo devuelve el ID en texto limpio."
+      }
+    ]);
 
     return {
       statusCode: 200,
       headers: corsHeaders,
-      body: JSON.stringify({ text: response.text?.trim() || "ERROR_NO_CANDIDATE" })
+      body: JSON.stringify({ text: text || "ERROR_NO_CANDIDATE" })
     };
   } catch (error) {
     console.error("Error en la API de Gemini Backend:", error);

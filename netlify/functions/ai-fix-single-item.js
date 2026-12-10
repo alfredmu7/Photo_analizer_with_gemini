@@ -1,7 +1,5 @@
 // Archivo: netlify/functions/ai-fix-single-item.js
-import { GoogleGenAI } from "@google/genai";
-
-const ai = new GoogleGenAI({ apiKey: process.env.VITE_GEMINI_API_KEY });
+import { generateGeminiText } from "../gemini-client.js";
 
 export const handler = async (event, context) => {
   const corsHeaders = {
@@ -75,12 +73,9 @@ export const handler = async (event, context) => {
     {"correctedId": "VALOR_CORREGIDO_Y_UNIFICADO", "assignedDate": "${fallbackFecha || '2026-10-22'}"}
     `);
 
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: contentsArray,
-    });
-
-    let rawText = response.text ? response.text.trim() : "";
+    let rawText = await generateGeminiText(
+      contentsArray.map((part) => typeof part === "string" ? { text: part } : part)
+    );
     rawText = rawText.replace(/```json/g, "").replace(/```/g, "").trim();
 
     const parsedData = JSON.parse(rawText);
